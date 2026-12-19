@@ -1,0 +1,256 @@
+import sqlite3
+import re
+from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup, BotCommand
+from telegram.ext import (
+    ApplicationBuilder, CommandHandler, MessageHandler,
+    CallbackQueryHandler, filters, ContextTypes
+)
+
+BOT_TOKEN = "9287467681:AAHmuorE67ViOS7mkbaV3GlUHcRZaxVbxDk"
+ADMIN_IDS = [8458701734]
+
+LINK_REPORT_SCAM = "https://t.me/bazasecrets/4"
+LINK_PROOFS = "https://t.me/profsscam"
+LINK_GUARANTS = "https://t.me/bazasecrets/7/8"
+LINK_COMMUNITY = "https://t.me/bazasecrets"
+
+WELCOME_TEXT = (
+    "👋 <b>Добро пожаловать в Базу Тайн 🕵️</b>\n\n"
+    "🛡 Здесь пользователи сливают мошенников, а база помогает не попасться на скам (NFT, крипта, игры, гаранты).\n\n"
+    "🤖 <b>Что умеет бот:</b>\n\n"
+    "• 🔎 /check @username — проверить пользователя\n"
+    "• 👤 /me — проверить себя\n"
+    "• 🆔 /id — проверить по числовому ID\n"
+    "• 🚨 Добавить скамера в базу (для админов)\n\n"
+    "🥇 База Тайн — общая база, созданная сообществом для сообщества.\n\n"
+    "Нажимай кнопки ниже и начинай 🚀"
+)
+
+def init_db():
+    conn = sqlite3.connect("scam.db")
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS scammers (
+            user_id INTEGER PRIMARY KEY,
+            username TEXT,
+            reason TEXT,
+            proof TEXT,
+            added_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+    """)
+    conn.commit()
+    conn.close()
+
+def add_scammer(user_id, username, reason, proof):
+    conn = sqlite3.connect("scam.db")
+    conn.execute(
+        "INSERT OR REPLACE INTO scammers (user_id, username, reason, proof) VALUES (?, ?, ?, ?)",
+        (user_id, username, reason, proof)
+    )
+    conn.commit()
+    conn.close()
+
+def find_by_id(user_id):
+    conn = sqlite3.connect("scam.db")
+    row = conn.execute(
+        "SELECT user_id, username, reason, proof FROM scammers WHERE user_id = ?", (user_id,)
+    ).fetchone()
+    conn.close()
+    return row
+
+def find_by_username(username):
+    conn = sqlite3.connect("scam.db")
+    row = conn.execute(
+        "SELECT user_id, username, reason, proof FROM scammers WHERE LOWER(username) = LOWER(?)",
+        (username.lstrip("@"),)
+    ).fetchone()
+    conn.close()
+    return row
+
+async def send_scam_card(update: Update, row):
+    user_id, username, reason, proof = row
+    caption = (
+        f"🕵️ <b>Скамер</b> 🕵️\n\n"
+        f"👤 Пользователь: @{username}\n"
+        f"🆔 id: <code>{user_id}</code>\n\n"
+        f"📎 Причина: {reason}\n"
+        f"🔗 Пруфы: {proof}\n\n"
+        f"⚜️ База Тайн ⚜️"
+    )
+    keyboard = InlineKeyboardMarkup([
+        [InlineKeyboardButton("🆔 Ссылка на Профиль", url=f"tg://user?id={user_id}")],
+        [InlineKeyboardButton("🚨 Слить Скамера", url=LINK_REPORT_SCAM)],
+        [InlineKeyboardButton("✅ Список Гарантов", url=LINK_GUARANTS)],
+        [InlineKeyboardButton("💬 Добавить Чаты", url=LINK_COMMUNITY)],
+    ])
+    try:
+        with open("scam_banner.jpg", "rb") as photo:
+            await update.message.reply_photo(
+                photo=photo, caption=caption, parse_mode="HTML", reply_markup=keyboard
+            )
+    except FileNotFoundError:
+        await update.message.reply_text(caption, parse_mode="HTML", reply_markup=keyboard)
+
+async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    keyboard = InlineKeyboardMarkup([
+        [InlineKeyboardButton("🔎 Проверить юзера", callback_data="check")],
+        [InlineKeyboardButton("👤 Проверка вас", callback_data="me")],
+        [InlineKeyboardButton("🆔 Проверить ID", callback_data="id")],
+        [InlineKeyboardButton("🚨 Слить скамера", url=LINK_REPORT_SCAM)],
+    ])
+    await update.message.reply_text(WELCOME_TEXT, parse_mode="HTML", reply_markup=keyboard)
+
+async def check(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if update.message.reply_to_message and update.message.reply_to_message.from_user:
+        u = update.message.reply_to_message.from_user
+        row = find_by_id(u.id)
+        if row:
+            await send_scam_card(update, row)
+        else:
+            await update.message.reply_text(
+                f"✅ @{u.username or u.first_name} — чистый пользователь (нет в базе)"
+            )
+        return
+
+    if not context.args:
+        await update.message.reply_text("❌ Укажи @username или ответь на сообщение")
+        return
+
+    arg = context.args[0].strip()
+    row = find_by_id(int(arg)) if re.fullmatch(r"\d+", arg) else find_by_username(arg)
+    if row:
+        await send_scam_card(update, row)
+    else:
+        clean = arg if arg.startswith("@") else "@" + arg
+        await update.message.reply_text(f"✅ {clean} — чистый пользователь (нет в базе)")
+
+async def me(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    u = update.effective_user
+    row = find_by_id(u.id)
+    if row:
+        await send_scam_card(update, row)
+    else:
+        await update.message.reply_text(
+            f"✅ Вы (@{u.username or u.first_name}) — чистый пользователь (нет в базе)"
+        )
+
+async def id_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await update.message.reply_text("🆔 Отправь числовой ID пользователя (например: 2025257353)")
+
+async def on_id_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    text = update.message.text.strip()
+    if not re.fullmatch(r"\d+", text):
+        return
+    row = find_by_id(int(text))
+    if row:
+        await send_scam_card(update, row)
+    else:
+        await update.message.reply_text(f"✅ ID {text} — чистый пользователь (нет в базе)")
+
+async def add(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if update.effective_user.id not in ADMIN_IDS:
+        return
+
+    if update.message.reply_to_message and update.message.reply_to_message.from_user:
+        target = update.message.reply_to_message.from_user
+        user_id = target.id
+        username = target.username or target.first_name
+        reason = " ".join(context.args) if context.args else "не указана"
+        m = re.search(r"https?://\S+", reason)
+        proof = m.group(0) if m else "нет"
+        if m:
+            reason = reason.replace(m.group(0), "").strip(" |")
+        add_scammer(user_id, username, reason, proof)
+        return await confirm_added(update, user_id, username, reason)
+
+    if len(context.args) < 2:
+        await update.message.reply_text(
+            "Использование:\n/add @username причина [ссылка]\n"
+            "или ответь на сообщение командой /add причина"
+        )
+        return
+
+    raw_username = context.args[0].lstrip("@")
+    reason = " ".join(context.args[1:])
+    try:
+        chat = await context.bot.get_chat(f"@{raw_username}")
+        user_id = chat.id
+        username = chat.username or raw_username
+    except Exception:
+        await update.message.reply_text(f"❌ Не удалось найти @{raw_username}")
+        return
+
+    m = re.search(r"https?://\S+", reason)
+    proof = m.group(0) if m else "нет"
+    if m:
+        reason = reason.replace(m.group(0), "").strip(" |")
+
+    add_scammer(user_id, username, reason, proof)
+    await confirm_added(update, user_id, username, reason)
+
+async def confirm_added(update: Update, user_id, username, reason):
+    text = (
+        f"🔴 <b>Пользователь добавлен в базу, теперь он является Скамером</b>\n"
+        f"🔞 <b>@{username}</b>\n"
+        f"🆔 <code>{user_id}</code>\n"
+        f"📎 1. {reason}"
+    )
+    await update.message.reply_text(text, parse_mode="HTML")
+
+async def remove(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if update.effective_user.id not in ADMIN_IDS:
+        return
+    if not context.args:
+        await update.message.reply_text("Использование: /remove <user_id>")
+        return
+    conn = sqlite3.connect("scam.db")
+    cur = conn.execute("DELETE FROM scammers WHERE user_id = ?", (int(context.args[0]),))
+    conn.commit()
+    conn.close()
+    await update.message.reply_text("✅ Удалён" if cur.rowcount else "❌ Не найден")
+
+async def list_all(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if update.effective_user.id not in ADMIN_IDS:
+        return
+    conn = sqlite3.connect("scam.db")
+    rows = conn.execute("SELECT user_id, username, reason FROM scammers").fetchall()
+    conn.close()
+    if not rows:
+        await update.message.reply_text("База пуста")
+        return
+    lines = [f"<code>{uid}</code> @{un} — {r}" for uid, un, r in rows[:50]]
+    more = f"\n...и ещё {len(rows)-50}" if len(rows) > 50 else ""
+    await update.message.reply_text("📋 <b>База:</b>\n\n" + "\n".join(lines) + more, parse_mode="HTML")
+
+async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    q = update.callback_query
+    await q.answer()
+    if q.data == "check":
+        await q.message.reply_text("🔎 Отправь /check @username или ответь на сообщение с /check")
+    elif q.data == "me":
+        await me(update, context)
+    elif q.data == "id":
+        await q.message.reply_text("🆔 Отправь /id и затем числовой ID")
+
+async def post_init(app):
+    await app.bot.set_my_commands([
+        BotCommand("start", "Старт"),
+        BotCommand("check", "Проверка (добавьте юзер)"),
+        BotCommand("me", "Проверка вас"),
+        BotCommand("id", "Проверить id"),
+    ])
+
+if __name__ == "__main__":
+    init_db()
+    app = ApplicationBuilder().token(BOT_TOKEN).post_init(post_init).build()
+
+    app.add_handler(CommandHandler("start", start))
+    app.add_handler(CommandHandler("check", check))
+    app.add_handler(CommandHandler("me", me))
+    app.add_handler(CommandHandler("id", id_cmd))
+    app.add_handler(CommandHandler("add", add))
+    app.add_handler(CommandHandler("remove", remove))
+    app.add_handler(CommandHandler("list", list_all))
+    app.add_handler(CallbackQueryHandler(on_button))
+    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, on_id_text))
+
+    app.run_polling()
