@@ -34,17 +34,18 @@ def init_db():
             username TEXT,
             reason TEXT,
             proof TEXT,
+            status TEXT DEFAULT 'scam',
             added_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         )
     """)
     conn.commit()
     conn.close()
 
-def add_scammer(user_id, username, reason, proof):
+def add_user(user_id, username, reason, proof, status="scam"):
     conn = sqlite3.connect("scam.db")
     conn.execute(
-        "INSERT OR REPLACE INTO scammers (user_id, username, reason, proof) VALUES (?, ?, ?, ?)",
-        (user_id, username, reason, proof)
+        "INSERT OR REPLACE INTO scammers (user_id, username, reason, proof, status) VALUES (?, ?, ?, ?, ?)",
+        (user_id, username, reason, proof, status)
     )
     conn.commit()
     conn.close()
@@ -52,7 +53,7 @@ def add_scammer(user_id, username, reason, proof):
 def find_by_id(user_id):
     conn = sqlite3.connect("scam.db")
     row = conn.execute(
-        "SELECT user_id, username, reason, proof FROM scammers WHERE user_id = ?", (user_id,)
+        "SELECT user_id, username, reason, proof, status FROM scammers WHERE user_id = ?", (user_id,)
     ).fetchone()
     conn.close()
     return row
@@ -60,16 +61,24 @@ def find_by_id(user_id):
 def find_by_username(username):
     conn = sqlite3.connect("scam.db")
     row = conn.execute(
-        "SELECT user_id, username, reason, proof FROM scammers WHERE LOWER(username) = LOWER(?)",
+        "SELECT user_id, username, reason, proof, status FROM scammers WHERE LOWER(username) = LOWER(?)",
         (username.lstrip("@"),)
     ).fetchone()
     conn.close()
     return row
 
-async def send_scam_card(update: Update, row):
-    user_id, username, reason, proof = row
+async def send_status_card(update: Update, row):
+    user_id, username, reason, proof, status = row
+
+    if status == "garant":
+        title = "👑 Гарант 👑"
+        photo_file = "garant.jpg"
+    else:
+        title = "🕵️ Скамер 🕵️"
+        photo_file = "scam.jpg"
+
     caption = (
-        f"🕵️ <b>Скамер</b> 🕵️\n\n"
+        f"{title}\n\n"
         f"👤 Пользователь: @{username}\n"
         f"🆔 id: <code>{user_id}</code>\n\n"
         f"📎 Причина: {reason}\n"
@@ -83,12 +92,25 @@ async def send_scam_card(update: Update, row):
         [InlineKeyboardButton("💬 Добавить Чаты", url=LINK_COMMUNITY)],
     ])
     try:
-        with open("scam_banner.jpg", "rb") as photo:
+        with open(photo_file, "rb") as photo:
             await update.message.reply_photo(
                 photo=photo, caption=caption, parse_mode="HTML", reply_markup=keyboard
             )
     except FileNotFoundError:
         await update.message.reply_text(caption, parse_mode="HTML", reply_markup=keyboard)
+
+async def send_clean_card(update: Update, name):
+    caption = (
+        f"✅ <b>Чистый пользователь</b> ✅\n\n"
+        f"👤 {name}\n\n"
+        f"В базе не найден.\n"
+        f"⚜️ База Тайн ⚜️"
+    )
+    try:
+        with open("clean.jpg", "rb") as photo:
+            await update.message.reply_photo(photo=photo, caption=caption, parse_mode="HTML")
+    except FileNotFoundError:
+        await update.message.reply_text(caption, parse_mode="HTML")
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     keyboard = InlineKeyboardMarkup([
@@ -104,11 +126,9 @@ async def check(update: Update, context: ContextTypes.DEFAULT_TYPE):
         u = update.message.reply_to_message.from_user
         row = find_by_id(u.id)
         if row:
-            await send_scam_card(update, row)
+            await send_status_card(update, row)
         else:
-            await update.message.reply_text(
-                f"✅ @{u.username or u.first_name} — чистый пользователь (нет в базе)"
-            )
+            await send_clean_card(update, f"@{u.username or u.first_name}")
         return
 
     if not context.args:
@@ -118,20 +138,18 @@ async def check(update: Update, context: ContextTypes.DEFAULT_TYPE):
     arg = context.args[0].strip()
     row = find_by_id(int(arg)) if re.fullmatch(r"\d+", arg) else find_by_username(arg)
     if row:
-        await send_scam_card(update, row)
+        await send_status_card(update, row)
     else:
         clean = arg if arg.startswith("@") else "@" + arg
-        await update.message.reply_text(f"✅ {clean} — чистый пользователь (нет в базе)")
+        await send_clean_card(update, clean)
 
 async def me(update: Update, context: ContextTypes.DEFAULT_TYPE):
     u = update.effective_user
     row = find_by_id(u.id)
     if row:
-        await send_scam_card(update, row)
+        await send_status_card(update, row)
     else:
-        await update.message.reply_text(
-            f"✅ Вы (@{u.username or u.first_name}) — чистый пользователь (нет в базе)"
-        )
+        await send_clean_card(update, f"@{u.username or u.first_name}")
 
 async def id_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text("🆔 Отправь числовой ID пользователя (например: 2025257353)")
@@ -142,9 +160,9 @@ async def on_id_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
     row = find_by_id(int(text))
     if row:
-        await send_scam_card(update, row)
+        await send_status_card(update, row)
     else:
-        await update.message.reply_text(f"✅ ID {text} — чистый пользователь (нет в базе)")
+        await send_clean_card(update, f"ID {text}")
 
 async def add(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.effective_user.id not in ADMIN_IDS:
@@ -159,18 +177,28 @@ async def add(update: Update, context: ContextTypes.DEFAULT_TYPE):
         proof = m.group(0) if m else "нет"
         if m:
             reason = reason.replace(m.group(0), "").strip(" |")
-        add_scammer(user_id, username, reason, proof)
+        add_user(user_id, username, reason, proof, "scam")
         return await confirm_added(update, user_id, username, reason)
 
     if len(context.args) < 2:
         await update.message.reply_text(
             "Использование:\n/add @username причина [ссылка]\n"
-            "или ответь на сообщение командой /add причина"
+            "или ответь на сообщение командой /add причина\n"
+            "Для гаранта: /add garant @username причина"
         )
         return
 
-    raw_username = context.args[0].lstrip("@")
-    reason = " ".join(context.args[1:])
+    status = "scam"
+    args = context.args
+    if args[0].lower() == "garant":
+        status = "garant"
+        args = args[1:]
+        if len(args) < 2:
+            await update.message.reply_text("Использование: /add garant @username причина")
+            return
+
+    raw_username = args[0].lstrip("@")
+    reason = " ".join(args[1:])
     try:
         chat = await context.bot.get_chat(f"@{raw_username}")
         user_id = chat.id
@@ -184,16 +212,24 @@ async def add(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if m:
         reason = reason.replace(m.group(0), "").strip(" |")
 
-    add_scammer(user_id, username, reason, proof)
-    await confirm_added(update, user_id, username, reason)
+    add_user(user_id, username, reason, proof, status)
+    await confirm_added(update, user_id, username, reason, status)
 
-async def confirm_added(update: Update, user_id, username, reason):
-    text = (
-        f"🔴 <b>Пользователь добавлен в базу, теперь он является Скамером</b>\n"
-        f"🔞 <b>@{username}</b>\n"
-        f"🆔 <code>{user_id}</code>\n"
-        f"📎 1. {reason}"
-    )
+async def confirm_added(update: Update, user_id, username, reason, status="scam"):
+    if status == "garant":
+        text = (
+            f"🟢 <b>Пользователь добавлен в базу, теперь он является Гарантом</b>\n"
+            f"👑 <b>@{username}</b>\n"
+            f"🆔 <code>{user_id}</code>\n"
+            f"📎 1. {reason}"
+        )
+    else:
+        text = (
+            f"🔴 <b>Пользователь добавлен в базу, теперь он является Скамером</b>\n"
+            f"🔞 <b>@{username}</b>\n"
+            f"🆔 <code>{user_id}</code>\n"
+            f"📎 1. {reason}"
+        )
     await update.message.reply_text(text, parse_mode="HTML")
 
 async def remove(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -212,12 +248,15 @@ async def list_all(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.effective_user.id not in ADMIN_IDS:
         return
     conn = sqlite3.connect("scam.db")
-    rows = conn.execute("SELECT user_id, username, reason FROM scammers").fetchall()
+    rows = conn.execute("SELECT user_id, username, status, reason FROM scammers").fetchall()
     conn.close()
     if not rows:
         await update.message.reply_text("База пуста")
         return
-    lines = [f"<code>{uid}</code> @{un} — {r}" for uid, un, r in rows[:50]]
+    lines = []
+    for uid, un, st, r in rows[:50]:
+        emoji = "👑" if st == "garant" else "🔴"
+        lines.append(f"{emoji} <code>{uid}</code> @{un} — {r}")
     more = f"\n...и ещё {len(rows)-50}" if len(rows) > 50 else ""
     await update.message.reply_text("📋 <b>База:</b>\n\n" + "\n".join(lines) + more, parse_mode="HTML")
 
