@@ -1,5 +1,6 @@
 import sqlite3
 import re
+import os
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup, BotCommand
 from telegram.ext import (
     ApplicationBuilder, CommandHandler, MessageHandler,
@@ -13,6 +14,11 @@ LINK_REPORT_SCAM = "https://t.me/bazasecrets/4"
 LINK_PROOFS = "https://t.me/profsscam"
 LINK_GUARANTS = "https://t.me/bazasecrets/7/8"
 LINK_COMMUNITY = "https://t.me/bazasecrets"
+LINK_STARS_BOT = "https://t.me/sh1neestars_bot"
+
+FILE_SCAM = "CA139286-A609-4FDD-9E5F-56493A8DF529.jpeg"
+FILE_CLEAN = "69AF9629-DBFB-4FE9-BAE6-925CA615C00D.jpeg"
+FILE_GARANT = "4DBA0D50-828A-4607-84D8-B1A393980D9F.jpeg"
 
 WELCOME_TEXT = (
     "👋 <b>Добро пожаловать в Базу Тайн 🕵️</b>\n\n"
@@ -71,26 +77,38 @@ async def send_status_card(update: Update, row):
     user_id, username, reason, proof, status = row
 
     if status == "garant":
-        title = "👑 Гарант 👑"
-        photo_file = "garant.jpg"
+        photo_file = FILE_GARANT
+        caption = (
+            f"👑 <b>Гарант этой базы, можете смело доверять!</b>\n\n"
+            f"👤 Пользователь: @{username}\n"
+            f"🆔 id: <code>{user_id}</code>\n\n"
+            f"💬 Его отзывы: {proof}\n\n"
+            f"⚜️ База Тайн ⚜️"
+        )
+        review_url = proof if proof.startswith("http") else f"https://t.me/{proof.lstrip('@')}"
+        keyboard = InlineKeyboardMarkup([
+            [InlineKeyboardButton("🆔 Ссылка на Профиль", url=f"tg://user?id={user_id}")],
+            [InlineKeyboardButton("💬 Отзывы гаранта", url=review_url)],
+            [InlineKeyboardButton("🚨 Слить Скамера", url=LINK_REPORT_SCAM)],
+            [InlineKeyboardButton("⭐ Купить звёзды", url=LINK_STARS_BOT)],
+        ])
     else:
-        title = "🕵️ Скамер 🕵️"
-        photo_file = "scam.jpg"
+        photo_file = FILE_SCAM
+        caption = (
+            f"🕵️ <b>Скамер</b> 🕵️\n\n"
+            f"👤 Пользователь: @{username}\n"
+            f"🆔 id: <code>{user_id}</code>\n\n"
+            f"📎 Причина: {reason}\n"
+            f"🔗 Пруфы: {proof}\n\n"
+            f"⚜️ База Тайн ⚜️"
+        )
+        keyboard = InlineKeyboardMarkup([
+            [InlineKeyboardButton("🆔 Ссылка на Профиль", url=f"tg://user?id={user_id}")],
+            [InlineKeyboardButton("🚨 Слить Скамера", url=LINK_REPORT_SCAM)],
+            [InlineKeyboardButton("✅ Список Гарантов", url=LINK_GUARANTS)],
+            [InlineKeyboardButton("💬 Добавить Чаты", url=LINK_COMMUNITY)],
+        ])
 
-    caption = (
-        f"{title}\n\n"
-        f"👤 Пользователь: @{username}\n"
-        f"🆔 id: <code>{user_id}</code>\n\n"
-        f"📎 Причина: {reason}\n"
-        f"🔗 Пруфы: {proof}\n\n"
-        f"⚜️ База Тайн ⚜️"
-    )
-    keyboard = InlineKeyboardMarkup([
-        [InlineKeyboardButton("🆔 Ссылка на Профиль", url=f"tg://user?id={user_id}")],
-        [InlineKeyboardButton("🚨 Слить Скамера", url=LINK_REPORT_SCAM)],
-        [InlineKeyboardButton("✅ Список Гарантов", url=LINK_GUARANTS)],
-        [InlineKeyboardButton("💬 Добавить Чаты", url=LINK_COMMUNITY)],
-    ])
     try:
         with open(photo_file, "rb") as photo:
             await update.message.reply_photo(
@@ -107,7 +125,7 @@ async def send_clean_card(update: Update, name):
         f"⚜️ База Тайн ⚜️"
     )
     try:
-        with open("clean.jpg", "rb") as photo:
+        with open(FILE_CLEAN, "rb") as photo:
             await update.message.reply_photo(photo=photo, caption=caption, parse_mode="HTML")
     except FileNotFoundError:
         await update.message.reply_text(caption, parse_mode="HTML")
@@ -118,6 +136,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         [InlineKeyboardButton("👤 Проверка вас", callback_data="me")],
         [InlineKeyboardButton("🆔 Проверить ID", callback_data="id")],
         [InlineKeyboardButton("🚨 Слить скамера", url=LINK_REPORT_SCAM)],
+        [InlineKeyboardButton("⭐ Купить звёзды", url=LINK_STARS_BOT)],
     ])
     await update.message.reply_text(WELCOME_TEXT, parse_mode="HTML", reply_markup=keyboard)
 
@@ -184,7 +203,7 @@ async def add(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text(
             "Использование:\n/add @username причина [ссылка]\n"
             "или ответь на сообщение командой /add причина\n"
-            "Для гаранта: /add garant @username причина"
+            "Для гаранта: /add garant @username @отзывы"
         )
         return
 
@@ -194,7 +213,7 @@ async def add(update: Update, context: ContextTypes.DEFAULT_TYPE):
         status = "garant"
         args = args[1:]
         if len(args) < 2:
-            await update.message.reply_text("Использование: /add garant @username причина")
+            await update.message.reply_text("Использование: /add garant @username @отзывы")
             return
 
     raw_username = args[0].lstrip("@")
